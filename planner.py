@@ -206,8 +206,9 @@ def step(features: dict) -> list[float]:
     peds = features.get("pedestrians")
     if peds is None:
         peds = []
+    nearest = sorted(peds, key=lambda ped: math.hypot(float(ped[1]) - px, float(ped[2]) - py))[:_max_human_num]
     visible_count = 0
-    for i, ped in enumerate(peds[:_max_human_num]):
+    for i, ped in enumerate(nearest):
         rel_x, rel_y = _world_to_robot(float(ped[1]) - px, float(ped[2]) - py, theta)
         hvx, hvy = _world_to_robot(float(ped[3]), float(ped[4]), theta)
         spatial[i] = (rel_x, rel_y, hvx, hvy)

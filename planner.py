@@ -38,7 +38,6 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 _MODEL_DIR = pathlib.Path(__file__).parent / "model"
 
-_GOAL_MAX_DIST: float = 4.0
 _PAD_VALUE: float = 15.0
 def _pick_device() -> torch.device:
     """CUDA only if it can actually launch a kernel; this torch build predates newer GPUs."""
@@ -192,12 +191,7 @@ def step(features: dict) -> list[float]:
         return [0.0, 0.0]
     gx, gy = target
 
-    # The 'absolute' checkpoint trained with px, py, gx, gy in a +/-4 m box around the origin, so
-    # recentre on the robot and clamp the goal offset to stay in-distribution (a far goal spins it).
     gdx, gdy = gx - px, gy - py
-    gdist = math.hypot(gdx, gdy)
-    if gdist > _GOAL_MAX_DIST:
-        gdx, gdy = gdx * _GOAL_MAX_DIST / gdist, gdy * _GOAL_MAX_DIST / gdist
     robot_node = np.array([[0.0, 0.0, gdx, gdy, theta]], dtype=np.float32)
     temporal_edges = np.array([[vx, vy]], dtype=np.float32)
 

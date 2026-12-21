@@ -38,7 +38,6 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 _MODEL_DIR = pathlib.Path(__file__).parent / "model"
 
-_GOAL_MAX_DIST: float = 4.0
 _PAD_VALUE: float = 15.0
 def _pick_device() -> torch.device:
     """CUDA only if it can actually launch a kernel; this torch build predates newer GPUs."""
@@ -68,6 +67,8 @@ _desired_velocity: list[float] | None = None  # [v, w] accumulator, mirrors env 
 _max_human_num: int = 11
 _ray_num: int = 180
 _sensor_range: float = 25.0
+_human_radius: float = 0.25
+_VISIBLE_SLACK: float = 0.1
 _v_min: float = -0.5
 _v_max: float = 0.5
 _w_min: float = -1.0
@@ -80,7 +81,7 @@ def _build_policy() -> torch.nn.Module:
     from crowd_nav.configs.config import Config
     from training.networks.model import Policy
 
-    global _config, _max_human_num, _ray_num, _sensor_range
+    global _config, _max_human_num, _ray_num, _sensor_range, _human_radius
     global _v_min, _v_max, _w_min, _w_max, _rnn_size
 
     config = Config()
@@ -98,6 +99,7 @@ def _build_policy() -> torch.nn.Module:
     )
     _ray_num = int(360.0 / config.lidar.angular_res)
     _sensor_range = float(config.lidar.sensor_range)
+    _human_radius = float(config.humans.radius)
     _v_min, _v_max = float(config.robot.v_min), float(config.robot.v_max)
     _w_min, _w_max = float(config.robot.w_min), float(config.robot.w_max)
     _rnn_size = int(config.SRNN.human_node_rnn_size)
@@ -150,6 +152,22 @@ def _world_to_robot(x: float, y: float, theta: float) -> tuple[float, float]:
     return c * x - s * y, s * x + c * y
 
 
+def _visible(dx: float, dy: float, theta: float, scan: np.ndarray | None) -> bool:
+    """True when a ray of the heading-first full-circle scan reaches the person before anything else."""
+    dist = math.hypot(dx, dy)
+    if dist > _sensor_range:
+        return False
+    if scan is None or len(scan) == 0:
+        return True
+    if dist <= _human_radius:
+        return True
+    bearing = math.atan2(dy, dx) - theta
+    angles = np.arange(len(scan)) * (2.0 * math.pi / len(scan))
+    off = np.abs((angles - bearing + math.pi) % (2.0 * math.pi) - math.pi)
+    rays = scan[off <= math.asin(_human_radius / dist)]
+    return bool(rays.size == 0 or np.any(rays >= dist - _human_radius - _VISIBLE_SLACK))
+
+
 def _resample_scan(ranges: np.ndarray) -> np.ndarray:
     """Resample an arbitrary-length range array to _ray_num beams over a full circle.
 
@@ -192,22 +210,23 @@ def step(features: dict) -> list[float]:
         return [0.0, 0.0]
     gx, gy = target
 
-    # The 'absolute' checkpoint trained with px, py, gx, gy in a +/-4 m box around the origin, so
-    # recentre on the robot and clamp the goal offset to stay in-distribution (a far goal spins it).
     gdx, gdy = gx - px, gy - py
-    gdist = math.hypot(gdx, gdy)
-    if gdist > _GOAL_MAX_DIST:
-        gdx, gdy = gdx * _GOAL_MAX_DIST / gdist, gdy * _GOAL_MAX_DIST / gdist
     robot_node = np.array([[0.0, 0.0, gdx, gdy, theta]], dtype=np.float32)
     temporal_edges = np.array([[vx, vy]], dtype=np.float32)
 
     # spatial_edges: (max_human_num, 4) = [rel_px, rel_py, hvx, hvy] robot frame, pad 15, sorted by dist.
     spatial = np.full((max(1, _max_human_num), 4), _PAD_VALUE, dtype=np.float32)
+    laser_raw = features.get("laser_scan")
+    canonical = None
+    if laser_raw is not None and len(laser_raw) > 0:
+        canonical = np.clip(np.nan_to_num(np.asarray(laser_raw, dtype=np.float32), nan=_sensor_range, posinf=_sensor_range), 0.0, _sensor_range)
     peds = features.get("pedestrians")
     if peds is None:
         peds = []
+    seen = [ped for ped in peds if _visible(float(ped[1]) - px, float(ped[2]) - py, theta, canonical)]
+    nearest = sorted(seen, key=lambda ped: math.hypot(float(ped[1]) - px, float(ped[2]) - py))[:_max_human_num]
     visible_count = 0
-    for i, ped in enumerate(peds[:_max_human_num]):
+    for i, ped in enumerate(nearest):
         rel_x, rel_y = _world_to_robot(float(ped[1]) - px, float(ped[2]) - py, theta)
         hvx, hvy = _world_to_robot(float(ped[3]), float(ped[4]), theta)
         spatial[i] = (rel_x, rel_y, hvx, hvy)
@@ -216,7 +235,6 @@ def step(features: dict) -> list[float]:
     spatial = spatial[order]
     detected_n = max(visible_count, 1)
 
-    laser_raw = features.get("laser_scan")
     if laser_raw is not None and len(laser_raw) > 0:
         scan = _resample_scan(np.asarray(laser_raw, dtype=np.float32))
     else:

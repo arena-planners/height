@@ -1,6 +1,6 @@
 """HEIGHT (selfAttn_merge_SRNN_lidar) wrapper for the arena_planners bridge.
 
-The released turtlebot checkpoint uses a DISCRETE action space (gym.spaces.Discrete(9)),
+The released turtlebot checkpoint uses a DISCRETE action space (gymnasium.spaces.Discrete(9)),
 so the policy head is Categorical and act() returns an action INDEX, not [v, omega]. The
 index maps to a (delta_v, delta_w) increment via action_convert; the planner accumulates
 those increments into a desiredVelocity = [v, w] state (clipped to the robot limits) exactly
@@ -77,8 +77,8 @@ _rnn_size: int = 128
 
 
 def _build_policy() -> torch.nn.Module:
-    import gym
     from crowd_nav.configs.config import Config
+    from gymnasium import spaces
     from training.networks.model import Policy
 
     global _config, _max_human_num, _ray_num, _sensor_range, _human_radius
@@ -104,17 +104,17 @@ def _build_policy() -> torch.nn.Module:
     _w_min, _w_max = float(config.robot.w_min), float(config.robot.w_max)
     _rnn_size = int(config.SRNN.human_node_rnn_size)
 
-    obs_space = gym.spaces.Dict({
-        "robot_node": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(1, 5), dtype=np.float32),
-        "temporal_edges": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(1, 2), dtype=np.float32),
-        "spatial_edges": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(max(1, _max_human_num), 4), dtype=np.float32),
-        "detected_human_num": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(1,), dtype=np.float32),
-        "obstacle_vertices": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(12, 8), dtype=np.float32),
-        "obstacle_num": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(1,), dtype=np.float32),
-        "point_clouds": gym.spaces.Box(low=-np.inf, high=np.inf, shape=(1, _ray_num), dtype=np.float32),
+    obs_space = spaces.Dict({
+        "robot_node": spaces.Box(low=-np.inf, high=np.inf, shape=(1, 5), dtype=np.float32),
+        "temporal_edges": spaces.Box(low=-np.inf, high=np.inf, shape=(1, 2), dtype=np.float32),
+        "spatial_edges": spaces.Box(low=-np.inf, high=np.inf, shape=(max(1, _max_human_num), 4), dtype=np.float32),
+        "detected_human_num": spaces.Box(low=-np.inf, high=np.inf, shape=(1,), dtype=np.float32),
+        "obstacle_vertices": spaces.Box(low=-np.inf, high=np.inf, shape=(12, 8), dtype=np.float32),
+        "obstacle_num": spaces.Box(low=-np.inf, high=np.inf, shape=(1,), dtype=np.float32),
+        "point_clouds": spaces.Box(low=-np.inf, high=np.inf, shape=(1, _ray_num), dtype=np.float32),
     })
     # Released turtlebot checkpoint = discrete 9-action space (Categorical head).
-    action_space = gym.spaces.Discrete(len(_ACTION_CONVERT))
+    action_space = spaces.Discrete(len(_ACTION_CONVERT))
 
     actor_critic = Policy(obs_space.spaces, action_space, base="selfAttn_merge_srnn_lidar", base_kwargs=config)
 
